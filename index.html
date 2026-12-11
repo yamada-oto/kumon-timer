@@ -47,6 +47,7 @@ textarea{width:100%;height:160px;font-size:16px}
 #menubtn i:nth-child(1){top:17.5px}#menubtn i:nth-child(2){top:29.5px}#menubtn i:nth-child(3){top:41.5px}
 #menux i{background:var(--ink);top:29.5px}
 #menux i:nth-child(1){transform:rotate(45deg)}#menux i:nth-child(2){transform:rotate(-45deg)}
+#backbtn{display:none;position:absolute;left:3vw;top:26px;height:52px;line-height:46px;padding:0 18px;border:3px solid var(--fg);border-radius:26px;background:transparent;color:var(--fg);font-family:inherit;font-size:20px;font-weight:bold;-webkit-appearance:none}
 #s-home h1{color:#f2f5f4;text-align:center;font-size:clamp(34px,9vmin,80px);letter-spacing:.12em;margin:7vh 0 6vh;font-weight:500}
 #pwrap{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 #pwrap::-webkit-scrollbar{display:none}
@@ -130,6 +131,7 @@ td.t{font-variant-numeric:tabular-nums;font-weight:bold;text-align:right}
 @media (max-width:600px){
   .screen{padding:20px 16px 32px}
   #menubtn,#menux{right:6px;top:10px}
+  #backbtn{left:10px;top:16px;height:44px;line-height:38px;padding:0 12px;font-size:16px}
   #preview{right:16px}
   input[type=text]{width:100%}
   .cell{padding:0 1%}
@@ -143,6 +145,7 @@ td.t{font-variant-numeric:tabular-nums;font-weight:bold;text-align:right}
 <!-- ホーム: 人を選ぶ -->
 <div class="screen on" id="s-home">
   <button id="menubtn" aria-label="メニュー"><i></i><i></i><i></i></button>
+  <button id="backbtn">← ポイント</button>
   <h1>だれが やる?</h1>
   <div id="pwrap"></div>
   <div class="note" id="phint"></div>
@@ -239,6 +242,17 @@ td.t{font-variant-numeric:tabular-nums;font-weight:bold;text-align:right}
   <h2>おとで カウントする びょうすう</h2>
   <div class="stepper"><button class="btn" id="cminus">−</button><div class="num" id="cnum"></div><button class="btn" id="cplus">+</button></div>
   <div class="note">まちの さいごの すうびょうだけ、おとが なります(0で おとなし)。</div>
+  <h2>ほかの端末と きょうゆう</h2>
+  <div id="syncoff">
+    <div class="note">おうちの人が設定します。アドレスと合言葉を入れて「つなぐ」。</div>
+    <div class="row"><input type="text" id="surl" placeholder="アドレス" autocapitalize="off" autocorrect="off" autocomplete="off"></div>
+    <div class="row"><input type="text" id="skey" placeholder="合言葉" autocapitalize="off" autocorrect="off" autocomplete="off"></div>
+    <div class="row"><button class="btn sub" id="sjoin">つなぐ</button></div>
+  </div>
+  <div id="syncon" style="display:none">
+    <div class="row"><button class="btn sub" id="snow">いま きょうゆうする</button><button class="btn sub warn" id="sleave">きょうゆうを やめる</button></div>
+  </div>
+  <div class="note" id="syncmsg"></div>
   <h2>きろくの バックアップ</h2>
   <div class="note">この端末の記録が消えたときのために、ときどき書き出して保管してください。</div>
   <div class="row">
@@ -305,7 +319,7 @@ function applyColor(h){
 }
 
 /* ---------- 保存(v2。v1 の記録は読み込んで引き継ぐ) ---------- */
-var data={v:VERSION,people:[],records:[],settings:{wait:DEF.wait,count:DEF.count}};
+var data={v:VERSION,people:[],records:[],deleted:{},settings:{wait:DEF.wait,count:DEF.count}};
 var storeOK=true;
 function migrate(d){
   if(!d||typeof d!=="object"||!d.people||!d.records)return null;
@@ -316,6 +330,7 @@ function migrate(d){
   });
   var s=d.settings||{};
   d.settings={wait:+s.wait||DEF.wait,count:s.count===undefined?DEF.count:+s.count};
+  if(!d.deleted)d.deleted={}; // 消した人・記録の ID(ほかの端末でも消すため)
   d.v=VERSION;
   return d;
 }
@@ -580,6 +595,7 @@ function finish(){
   var rec={id:uid(),pid:s.pid,at:new Date().toISOString(),pages:s.times.slice()};
   data.records.push(rec);
   var ok=save();
+  syncNow();
   renderResult(rec,prev,ok);
 }
 
@@ -720,24 +736,28 @@ $("esave").onclick=function(){
     if(data.people.length>=MAXPEOPLE){e.textContent=MAXPEOPLE+"人までです";return}
     p={id:uid()};data.people.push(p);
   }
-  p.name=n;p.icon=E.icon;p.hue=E.hue;
+  p.name=n;p.icon=E.icon;p.hue=E.hue;p.u=Date.now();
   if(!save()){e.textContent="この端末に保存できませんでした(記録が残りません)";return}
   renderPeople();show("s-home");
+  syncNow();
 };
 $("eback").onclick=function(){renderPeople();show("s-home")};
 $("delrecs").onclick=function(){
   var p=person(E.id);if(!p)return;
   ask(p.name+" の きろくを ぜんぶ消しますか?(もとにもどせません)",function(){
+    recsOf(p.id).forEach(function(r){data.deleted[r.id]=1});
     data.records=data.records.filter(function(r){return r.pid!==p.id});
-    save();renderPeople();show("s-home");
+    save();renderPeople();show("s-home");syncNow();
   });
 };
 $("delperson").onclick=function(){
   var p=person(E.id);if(!p)return;
   ask(p.name+" を、記録ごと消しますか?(もとにもどせません)",function(){
+    data.deleted[p.id]=1;
+    recsOf(p.id).forEach(function(r){data.deleted[r.id]=1});
     data.records=data.records.filter(function(r){return r.pid!==p.id});
     data.people=data.people.filter(function(x){return x.id!==p.id});
-    save();renderPeople();show("s-home");
+    save();renderPeople();show("s-home");syncNow();
   });
 };
 
@@ -749,7 +769,7 @@ function renderSet(){
 function openSettings(){
   applyColor(HUES[0]);
   $("dataerr").textContent="";$("datamsg").textContent="";$("txt").value="";
-  renderSet();show("s-set");
+  renderSet();renderSync("");show("s-set");
 }
 function setWait(n){
   if(n<3)n=3;if(n>60)n=60;
@@ -825,10 +845,109 @@ document.addEventListener("touchend",function(e){
 },false);
 document.addEventListener("gesturestart",function(e){e.preventDefault()},false);
 
+/* ---------- ポイントアプリへ もどる ---------- */
+// 同じサイトのポイントアプリが、開く前に自分の場所(例 "/フォルダ名/")を端末内に残す。
+// それがあるときだけボタンを出す。場所はこのコードには書かない。
+(function(){
+  var back="";
+  try{back=localStorage.getItem("p7_return")||""}catch(e){}
+  if(!/^\/[A-Za-z0-9_-]+\/(index\.html)?$/.test(back))return; // 同じサイト内の場所だけ
+  $("backbtn").style.display="block";
+  $("backbtn").onclick=function(){location.href=back};
+})();
+
+/* ---------- ほかの端末と きょうゆう ---------- */
+// 預け先のアドレスと合言葉は、この端末の中だけに保存する(このコードには書かない)。
+var SKEY="p7_sync",syncBusy=false,syncAgain=false;
+function syncConf(){
+  try{var c=JSON.parse(localStorage.getItem(SKEY));return c&&c.url&&c.key?c:null}catch(e){return null}
+}
+function renderSync(msg){
+  var on=!!syncConf();
+  $("syncon").style.display=on?"block":"none";
+  $("syncoff").style.display=on?"none":"block";
+  $("syncmsg").textContent=msg;
+}
+function post(c,body){
+  body.key=c.key;
+  return fetch(c.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)})
+    .then(function(r){if(!r.ok)throw new Error("net");return r.json()})
+    .then(function(r){if(!r.ok)throw new Error(r.error);return r});
+}
+function syncError(e){
+  return e&&e.message==="key"?"合言葉が ちがいます。":"つながりませんでした。記録はこの端末に残っていて、次につながったときに送ります。";
+}
+// 預け先の内容を、この端末の内容に合わせる(置きかえではなく、足し合わせる)
+function merge(r){
+  var k;for(k in r.deleted)data.deleted[k]=1;
+  r.people.forEach(function(q){
+    var p=person(q.id);
+    if(!p)data.people.push(q);
+    else if((q.u||0)>(p.u||0)){p.name=q.name;p.icon=q.icon;p.hue=q.hue;p.u=q.u}
+  });
+  var have={};data.records.forEach(function(x){have[x.id]=1});
+  r.records.forEach(function(x){if(!have[x.id])data.records.push(x)});
+  data.people=data.people.filter(function(p){return !data.deleted[p.id]});
+  data.records=data.records.filter(function(x){return !data.deleted[x.id]&&!data.deleted[x.pid]});
+  data.records.sort(function(a,b){return a.at<b.at?-1:a.at>b.at?1:0});
+}
+function syncNow(){
+  var c=syncConf();if(!c)return;
+  if(syncBusy){syncAgain=true;return}
+  syncBusy=true;
+  post(c,{people:data.people,records:data.records,deleted:data.deleted}).then(function(r){
+    if(!syncConf())return; // 通信中に「やめる」を押した
+    merge(r);save();
+    if($("s-home").className.indexOf("on")>=0)renderPeople();
+    var t=new Date();
+    $("syncmsg").textContent="きょうゆうしました("+t.getHours()+":"+("0"+t.getMinutes()).slice(-2)+")";
+  }).catch(function(e){$("syncmsg").textContent=syncError(e)}).then(function(){
+    syncBusy=false;
+    if(syncAgain){syncAgain=false;syncNow()}
+  });
+}
+// 最初につなぐとき: 同じ名前の人がもう預けてあれば、同じ人にまとめる
+function joinByName(remote){
+  remote.forEach(function(q){
+    if(person(q.id))return;
+    data.people.forEach(function(p){
+      if(p.name!==q.name)return;
+      data.records.forEach(function(x){if(x.pid===p.id)x.pid=q.id});
+      p.id=q.id;
+    });
+  });
+}
+$("sjoin").onclick=function(){
+  var c={url:$("surl").value.replace(/\s/g,""),key:$("skey").value.replace(/^\s+|\s+$/g,"")};
+  if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(c.url)){renderSync("アドレスの形が ちがいます(最後が /exec のもの)。");return}
+  if(!c.key){renderSync("合言葉を入れてください。");return}
+  renderSync("つないでいます…");
+  post(c,{}).then(function(r){
+    try{
+      if(!localStorage.getItem(KEY+"_presync"))localStorage.setItem(KEY+"_presync",JSON.stringify(data)); // つなぐ前の控え
+      localStorage.setItem(SKEY,JSON.stringify(c));
+    }catch(e){renderSync("この端末に保存できません。");return}
+    joinByName(r.people);save();
+    $("surl").value="";$("skey").value="";
+    renderSync("つなぎました。きょうゆうしています…");
+    syncNow();
+  }).catch(function(e){renderSync(e&&e.message==="key"?"合言葉が ちがいます。":"つながりませんでした。アドレスと電波を確かめてください。")});
+};
+$("snow").onclick=function(){$("syncmsg").textContent="きょうゆうしています…";syncNow()};
+$("sleave").onclick=function(){
+  ask("この端末の きょうゆうを やめますか?(記録は消えません)",function(){
+    try{localStorage.removeItem(SKEY)}catch(e){}
+    renderSync("やめました。");
+  });
+};
+document.addEventListener("visibilitychange",function(){if(!document.hidden)syncNow()});
+window.addEventListener("online",function(){syncNow()});
+
 /* ---------- 起動 ---------- */
 load();
 if(!storeOK)$("homeerr").textContent="この端末に保存できません(プライベートブラウズ?)。記録が残りません。";
 renderPeople();
+syncNow();
 window.onbeforeunload=function(){if(S&&S.state!=="ready")return "測定中です"};
 })();
 </script>
